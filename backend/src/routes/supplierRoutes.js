@@ -1,0 +1,1 @@
+import express from 'express'; import { protect } from '../middleware/authMiddleware.js'; import { addSupplier, getSuppliers } from '../controllers/supplierController.js'; const r=express.Router(); r.post('/', protect, addSupplier); r.get('/', protect, getSuppliers); export default r;

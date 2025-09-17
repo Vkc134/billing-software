@@ -1,0 +1,1 @@
+import Supplier from '../models/supplierModel.js'; export const addSupplier=async(req,res)=>{try{const s=await Supplier.create(req.body);res.status(201).json(s);}catch(e){res.status(500).json({message:e.message});}}; export const getSuppliers=async(req,res)=>{try{const list=await Supplier.find();res.json(list);}catch(e){res.status(500).json({message:e.message});}};
