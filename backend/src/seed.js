@@ -13,19 +13,17 @@ const run = async () => {
   try {
     await mongoose.connect(MONGO_URI);
 
-    // Admin user (NO manual hashing; pre-save hook will hash once)
     if (!(await User.findOne({ email: "admin@demo.com" }))) {
       await User.create({
         name: "Admin Demo",
         email: "admin@demo.com",
-        password: "password123",
+        password: "password123", // plain; model hook will hash
       });
       console.log("✅ Admin user created: admin@demo.com / password123");
     } else {
       console.log("ℹ️ Admin user already exists.");
     }
 
-    // Optional demo product/customer/invoice — adjust to your schemas or remove
     if (!(await Product.findOne({ name: "Demo Pen" }))) {
       await Product.create({
         name: "Demo Pen",
