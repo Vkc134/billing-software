@@ -18,9 +18,10 @@ export default function Login() {
     e.preventDefault();
     setError('');
     try {
-      const res = await api.post('/users/login', { email, password });
+      const payload = { email: String(email).toLowerCase().trim(), password };
+      const res = await api.post('/users/login', payload);
       localStorage.setItem('token', res.data.token);
-      navigate('/invoices'); // redirect to invoice page
+      navigate('/invoices');
     } catch (err) {
       setError(err.response?.data?.message || 'Invalid credentials');
     }
@@ -36,6 +37,7 @@ export default function Login() {
           <TextField label="Password" type="password" value={password} onChange={(e) => setPassword(e.target.value)} fullWidth required margin="normal" />
           <Button type="submit" variant="contained" color="primary" fullWidth sx={{ mt: 3, py: 1.5 }}>Login</Button>
         </form>
+        <Button onClick={() => navigate('/signup')} fullWidth sx={{ mt: 2 }}>Don't have an account? Sign Up</Button>
       </Paper>
     </Box>
   );
