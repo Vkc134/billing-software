@@ -1,216 +1,209 @@
+// Professional, single-row, ordered invoice template (pdfmake)
 export const generateInvoiceTemplate = (invoice) => {
+  const toNum = (v) => (typeof v === 'number' ? v : Number(v || 0));
+  const fmt = (n) => Number(n || 0).toFixed(2);
+
+  const items = invoice.items || [];
+  const gst = invoice.gst || [];
+
+  const subtotal = items.reduce((s, it) => s + (toNum(it.amount) || toNum(it.qty) * toNum(it.rate) || 0), 0);
+  const discount = toNum(invoice.discount || 0);
+  const taxTotal = gst.reduce((s, g) => s + toNum(g.cgst || 0) + toNum(g.sgst || 0), 0);
+  const preRound = subtotal - discount + taxTotal;
+  const netAmount = toNum(invoice.netAmount ?? preRound);
+  const roundOff = Number((netAmount - preRound).toFixed(2));
+
+  // helper for customer/meta cell: compact multi-line
+  const metaLeft = [
+    { text: `Customer: ${invoice.customerName || 'Walk-in'}`, style: 'metaValue' },
+    { text: `Mobile: ${invoice.mobileNo || '-'}`, style: 'metaValue' },
+  ];
+
+  const metaRight = [
+    {
+      columns: [
+        { width: 'auto', text: 'Bill No:', style: 'metaLabel' },
+        { width: '*', text: invoice.billNo || '-', style: 'metaValue', alignment: 'right' },
+      ],
+    },
+    {
+      columns: [
+        { width: 'auto', text: 'Date:', style: 'metaLabel' },
+        { width: '*', text: invoice.createdAt ? new Date(invoice.createdAt).toLocaleString() : '-', style: 'metaValue', alignment: 'right' },
+      ],
+    },
+    {
+      columns: [
+        { width: 'auto', text: 'POS ID:', style: 'metaLabel' },
+        { width: '*', text: invoice.posId || '-', style: 'metaValue', alignment: 'right' },
+      ],
+    },
+  ];
+
   return {
-    pageMargins: [25, 25, 25, 40],
-
+    pageSize: 'A4',
+    pageMargins: [28, 28, 28, 36],
     content: [
-      // ====== HEADER (Company Info + Logo) ======
+      // HEADER (single row)
       {
-        table: {
-          widths: ["*", 120],
-          body: [
-            [
-              {
-                stack: [
-                  { text: "SRI RAMA FASHIONS", style: "header" },
-                  { text: "Beside Reliance Trends,", style: "address" },
-                  { text: "Opp. LIC Office,", style: "address" },
-                  { text: "Boduppal, HYD-500039", style: "address" },
-                  { text: "GSTIN: 36APQPT5927S1ZN", style: "address" },
-                  { text: "Ph: 040-27257288 / 94409257288", style: "address" },
-                ],
-              },
-              {
-                stack: [
-                  { text: "JUST FOR U", style: "subHeader" },
-                  invoice.logo
-                    ? { image: invoice.logo, width: 70, alignment: "center", margin: [0, 5, 0, 0] }
-                    : { text: "" },
-                ],
-                alignment: "center",
-              },
+        columns: [
+          {
+            width: 120,
+            stack: [
+              invoice.logo ? { image: invoice.logo, width: 110 } : { text: '' },
             ],
-          ],
-        },
-        layout: "boxed",
-        margin: [0, 0, 0, 8],
+          },
+          {
+            width: '*',
+            stack: [
+              { text: invoice.companyName || 'SRI RAMA FASHIONS', style: 'companyName' },
+              { text: invoice.addressLine1 || 'Beside Reliance Trends, Opp. LIC Office', style: 'companyAddress' },
+              { text: `${invoice.city || 'Boduppal'} • ${invoice.pincode || '500039'}`, style: 'companyAddress' },
+              { text: `GSTIN: ${invoice.gstin || '36APQPT5927S1ZN'}`, style: 'companyAddress' },
+            ],
+            margin: [8, 0, 0, 0],
+          },
+          {
+            width: 160,
+            stack: [
+              { text: invoice.title || 'CASH BILL', style: 'billTitle', alignment: 'right' },
+              invoice.qrImage ? { image: invoice.qrImage, width: 72, alignment: 'right', margin: [0, 6, 0, 0] } : { text: '' },
+            ],
+          },
+        ],
+        columnGap: 8,
+        margin: [0, 0, 0, 10],
       },
 
-      // ====== CASH BILL TITLE ======
-      { text: "CASH BILL", style: "billTitle" },
-
-      // ====== BILL INFO ======
+      // SINGLE META ROW (compact — customer + bill meta on same horizontal band)
       {
-        table: {
-          widths: ["*", "*"],
-          body: [
-            [
-              { text: `Bill No: ${invoice.billNo}`, style: "small" },
-              { text: `Date: ${new Date(invoice.createdAt).toLocaleDateString()}`, alignment: "right", style: "small" },
-            ],
-            [
-              { text: `Cash Memo: ${invoice.cashMemo || "-"}`, style: "small" },
-              { text: `POS ID: ${invoice.posId || "-"}`, alignment: "right", style: "small" },
-            ],
-            [
-              { text: `Customer: ${invoice.customerName}`, style: "small" },
-              { text: `Mobile No: ${invoice.mobileNo}`, alignment: "right", style: "small" },
-            ],
-          ],
-        },
-        layout: "lightBox",
-        margin: [0, 0, 0, 12],
+        columns: [
+          {
+            width: '*',
+            stack: metaLeft,
+            margin: [0, 0, 0, 6],
+          },
+          {
+            width: 260,
+            stack: metaRight,
+            margin: [0, 0, 0, 6],
+          },
+        ],
+        columnGap: 12,
       },
 
-      // ====== ITEMS TABLE ======
+      // ITEMS TABLE (single table, clean)
       {
         table: {
           headerRows: 1,
-          widths: [30, 70, 60, "*", 40, 60, 70],
+          widths: [28, 90, 50, '*', 40, 75, 85],
           body: [
             [
-              { text: "S.No", style: "tableHeader" },
-              { text: "Item Code", style: "tableHeader" },
-              { text: "HSN", style: "tableHeader" },
-              { text: "Particulars", style: "tableHeader" },
-              { text: "Qty", style: "tableHeader" },
-              { text: "Rate", style: "tableHeader" },
-              { text: "Amount", style: "tableHeader" },
+              { text: 'S.No', style: 'tableHeader' },
+              { text: 'Item Code', style: 'tableHeader' },
+              { text: 'HSN', style: 'tableHeader' },
+              { text: 'Description', style: 'tableHeader' },
+              { text: 'Qty', style: 'tableHeader' },
+              { text: 'Rate', style: 'tableHeader' },
+              { text: 'Amount', style: 'tableHeader' },
             ],
-            ...invoice.items.map((item, i) => [
-              i + 1,
-              item.itemCode || "-",
-              item.hsn || "-",
-              item.particulars,
-              item.qty,
-              { text: item.rate.toFixed(2), alignment: "right" },
-              { text: item.amount.toFixed(2), alignment: "right" },
-            ]),
+            ...(items.length
+              ? items.map((it, idx) => [
+                  { text: String(idx + 1), style: 'tableCell' },
+                  { text: it.itemCode || '-', style: 'tableCell' },
+                  { text: it.hsn || '-', style: 'tableCell' },
+                  { text: it.particulars || it.description || '-', style: 'tableCell' },
+                  { text: it.qty || '1', style: 'tableCell', alignment: 'center' },
+                  { text: fmt(it.rate || it.price || 0), style: 'tableCell', alignment: 'right' },
+                  { text: fmt(it.amount || (toNum(it.qty) * toNum(it.rate)) || 0), style: 'tableCell', alignment: 'right' },
+                ])
+              : [[{ text: 'No items', colSpan: 7, alignment: 'center' }, {}, {}, {}, {}, {}, {}]]),
           ],
         },
-        layout: "lightBox",
+        layout: {
+          hLineWidth: (i, node) => (i === 0 || i === node.table.body.length ? 0.6 : 0.35),
+          vLineWidth: () => 0.35,
+          hLineColor: () => '#e6e6e6',
+          vLineColor: () => '#e6e6e6',
+          paddingLeft: () => 6,
+          paddingRight: () => 6,
+        },
         margin: [0, 0, 0, 12],
       },
 
-      // ====== GST DETAILS ======
+      // SUMMARY (single box to the right)
       {
-        table: {
-          headerRows: 1,
-          widths: ["*", "auto", "auto", "auto"],
-          body: [
-            [
-              { text: "TAX %", style: "tableHeader" },
-              { text: "Taxable Value", style: "tableHeader" },
-              { text: "CGST", style: "tableHeader" },
-              { text: "SGST", style: "tableHeader" },
-            ],
-            ...invoice.gst.map((t) => [
-              t.tax,
-              { text: t.taxableValue.toFixed(2), alignment: "right" },
-              { text: t.cgst.toFixed(2), alignment: "right" },
-              { text: t.sgst.toFixed(2), alignment: "right" },
-            ]),
-          ],
-        },
-        layout: "lightBox",
-        margin: [0, 0, 0, 12],
+        columns: [
+          { width: '*', text: '' },
+          {
+            width: 260,
+            table: {
+              widths: ['*', 'auto'],
+              body: [
+                [{ text: 'Subtotal', style: 'summaryLabel' }, { text: `₹ ${fmt(subtotal)}`, style: 'summaryValue' }],
+                ...(discount ? [[{ text: 'Discount', style: 'summaryLabel' }, { text: `- ₹ ${fmt(discount)}`, style: 'summaryValue' }]] : []),
+                ...gst.map((g) => [{ text: `Tax @ ${g.tax}%`, style: 'summaryLabel' }, { text: `₹ ${fmt(toNum(g.cgst || 0) + toNum(g.sgst || 0))}`, style: 'summaryValue' }]),
+                [{ text: 'Round Off', style: 'summaryLabel' }, { text: `₹ ${fmt(roundOff)}`, style: 'summaryValue' }],
+                [{ text: 'Grand Total', style: 'grandTotalLabel' }, { text: `₹ ${fmt(netAmount)}`, style: 'grandTotalValue' }],
+              ],
+            },
+            layout: { hLineWidth: () => 0, vLineWidth: () => 0 },
+            margin: [0, 0, 0, 12],
+          },
+        ],
+        columnGap: 10,
       },
 
-      // ====== NET AMOUNT ======
-      {
-        table: {
-          widths: ["*", "auto"],
-          body: [
-            [
-              { text: `Net Amount (in words): ${invoice.netAmountInWords}`, italics: true, style: "small" },
-              { text: `₹${invoice.netAmount.toFixed(2)}`, style: "total" },
-            ],
-          ],
-        },
-        layout: "lightBox",
-        margin: [0, 0, 0, 12],
-      },
+      // AMOUNT IN WORDS
+      { text: `Amount (in words): ${invoice.netAmountInWords || ''}`, italics: true, style: 'small', margin: [0, 0, 0, 12] },
 
-      // ====== TERMS & CONDITIONS ======
+      // TERMS + SIGNATURE (single band)
       {
-        table: {
-          widths: ["*"],
-          body: [
-            [
-              {
-                stack: [
-                  { text: "Terms & Conditions:", bold: true, margin: [0, 0, 0, 2] },
-                  {
-                    ul: [
-                      "Goods once sold will not be taken back. Soiled or altered pieces will not be exchanged.",
-                      "Excludes Innerwear, Accessories, Toys, NO EXCHANGE & NO REFUND ON TOYS.",
-                      "Any disputes subject to HYDERABAD jurisdiction only.",
-                    ],
-                    fontSize: 8,
-                  },
-                ],
-              },
+        columns: [
+          {
+            width: '*',
+            text:
+              invoice.terms ||
+              'Goods once sold will not be taken back. Soiled/altered pieces will not be exchanged. Disputes subject to Hyderabad jurisdiction only.',
+            fontSize: 8,
+          },
+          {
+            width: 220,
+            stack: [
+              { canvas: [{ type: 'line', x1: 0, y1: 0, x2: 160, y2: 0, lineWidth: 0.6 }] },
+              { text: 'Authorised Signature', alignment: 'center', margin: [0, 6, 0, 0], fontSize: 9 },
             ],
-          ],
-        },
-        layout: "lightBox",
-        margin: [0, 0, 0, 20],
-      },
-
-      // ====== SIGNATURE ======
-      {
-        table: {
-          widths: ["*", 150],
-          body: [
-            [
-              { text: "", border: [false, false, false, false] },
-              {
-                stack: [
-                  { text: "", margin: [0, 20, 0, 20] },
-                  { text: "Authorised Signature", alignment: "center" },
-                ],
-              },
-            ],
-          ],
-        },
-        layout: "lightBox",
+          },
+        ],
       },
     ],
 
-    // ====== FOOTER ======
     footer: (currentPage, pageCount) => ({
-      text: `Page ${currentPage} of ${pageCount}`,
-      alignment: "right",
-      margin: [0, 0, 25, 0],
+      columns: [
+        { text: invoice.footerNote || 'This is a computer generated invoice.', style: 'footerLeft' },
+        { text: `Page ${currentPage} of ${pageCount}`, alignment: 'right', style: 'footerRight' },
+      ],
+      margin: [28, 0, 28, 10],
       fontSize: 8,
     }),
 
-    // ====== STYLES ======
     styles: {
-      header: { fontSize: 16, bold: true },
-      subHeader: { fontSize: 12, bold: true },
-      billTitle: { fontSize: 12, bold: true, alignment: "center", margin: [0, 6, 0, 12] },
-      address: { fontSize: 8, margin: [0, 1, 0, 0] },
-      small: { fontSize: 9 },
-      tableHeader: { bold: true, fontSize: 9, alignment: "center" },
-      total: { fontSize: 12, bold: true, alignment: "right" },
+      companyName: { fontSize: 16, bold: true, color: '#111' },
+      companyAddress: { fontSize: 9, color: '#444' },
+      billTitle: { fontSize: 14, bold: true, color: '#222' },
+      metaLabel: { fontSize: 9, color: '#666' },
+      metaValue: { fontSize: 9, bold: true },
+      tableHeader: { bold: true, fontSize: 9, fillColor: '#fafafa', alignment: 'center' },
+      tableCell: { fontSize: 9 },
+      summaryLabel: { fontSize: 9, color: '#444' },
+      summaryValue: { fontSize: 10, alignment: 'right' },
+      grandTotalLabel: { fontSize: 11, bold: true },
+      grandTotalValue: { fontSize: 13, bold: true, alignment: 'right' },
+      small: { fontSize: 8, color: '#333' },
+      footerLeft: { fontSize: 8, color: '#666' },
+      footerRight: { fontSize: 8, color: '#666' },
     },
 
     defaultStyle: { fontSize: 9 },
-
-    // ====== CUSTOM TABLE LAYOUTS ======
-    layout: {
-      boxed: {
-        hLineWidth: () => 1,
-        vLineWidth: () => 1,
-        hLineColor: () => "#000",
-        vLineColor: () => "#000",
-      },
-      lightBox: {
-        hLineWidth: () => 0.5,
-        vLineWidth: () => 0.5,
-        hLineColor: () => "#444",
-        vLineColor: () => "#444",
-      },
-    },
   };
 };
