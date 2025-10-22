@@ -1,3 +1,4 @@
+// src/routes/productRoutes.js
 import express from "express";
 import multer from "multer";
 import {
@@ -5,16 +6,19 @@ import {
   getProducts,
   deleteProduct,
   deleteManyProducts,
-  updateProduct
+  updateProduct,
+  createProduct,
 } from "../controllers/productController.js";
 
 const router = express.Router();
-const upload = multer(); // memory storage for files
+const upload = multer(); // memory storage (req.file.buffer)
 
-router.get("/", getProducts);
-router.post("/upload", upload.single("file"), uploadProducts);
-router.delete("/:id", deleteProduct);
-router.post("/deleteMany", deleteManyProducts);
-router.put("/:id", updateProduct);
+/* Routes */
+router.get("/", getProducts);                // GET /api/products
+router.post("/", createProduct);             // POST /api/products  <-- newly added
+router.post("/upload", upload.single("file"), uploadProducts); // POST /api/products/upload
+router.delete("/:id", deleteProduct);        // DELETE /api/products/:id
+router.post("/deleteMany", deleteManyProducts); // POST /api/products/deleteMany
+router.put("/:id", updateProduct);           // PUT /api/products/:id
 
 export default router;

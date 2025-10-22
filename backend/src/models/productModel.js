@@ -1,8 +1,8 @@
+// src/models/productModel.js
 import mongoose from "mongoose";
 
 const productSchema = new mongoose.Schema(
   {
-    // NEW: link product to a supplier (optional for backward compatibility)
     supplier: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "Supplier",
@@ -39,10 +39,11 @@ const productSchema = new mongoose.Schema(
     baseUnit: { type: String, default: "" },
     secondaryUnit: { type: String, default: "" },
 
-    // NEW: optional notes field for UI
     notes: { type: String, default: "" },
+    images: [{ type: String }],
   },
   { timestamps: true }
 );
 
-export default mongoose.model("Product", productSchema);
+const Product = mongoose.models.Product || mongoose.model("Product", productSchema);
+export default Product;
