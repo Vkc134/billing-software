@@ -50,6 +50,8 @@ export default function Products() {
     openingStockQuantity: "",
     purchasePrice: "",
     itemCode: "",
+    // store original purchasePrice to compute deltas
+    _origPurchasePrice: 0,
   });
   const [selectedRows, setSelectedRows] = useState([]);
   const [viewMode, setViewMode] = useState("table"); // "table" or "grid"
@@ -79,10 +81,19 @@ export default function Products() {
   }, []);
 
   // safe helpers
-  const safeNum = (v) => (Number.isFinite(Number(v)) ? Number(v) : 0);
+  const safeNum = (v) => {
+    const n = Number(v);
+    return Number.isFinite(n) ? n : 0;
+  };
+
+  // compute total items (sum of openingStockQuantity across products)
+  const totalItems = useMemo(() => {
+    return list.reduce((acc, p) => acc + safeNum(p.openingStockQuantity), 0);
+  }, [list]);
 
   // selection toggle
-  const toggleSelectRow = (id) => setSelectedRows((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+  const toggleSelectRow = (id) =>
+    setSelectedRows((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
 
   // delete product
   const deleteProduct = async (id) => {
@@ -106,7 +117,11 @@ export default function Products() {
     if (!window.confirm(`Delete ${selectedRows.length} selected products?`)) return;
     setLoading(true);
     try {
-      const res = await api.post("/products/deleteMany", { ids: selectedRows }, { headers: { Authorization: `Bearer ${token}` } });
+      const res = await api.post(
+        "/products/deleteMany",
+        { ids: selectedRows },
+        { headers: { Authorization: `Bearer ${token}` } }
+      );
       setList((p) => p.filter((x) => !selectedRows.includes(x._id)));
       setSelectedRows([]);
       toast.success(`${res.data?.deletedCount ?? selectedRows.length} products deleted`);
@@ -123,10 +138,11 @@ export default function Products() {
     setEditingId(product._id);
     setEditData({
       name: product.name || "",
-      salePrice: product.salePrice ?? product.price ?? "",
-      openingStockQuantity: product.openingStockQuantity ?? 0,
-      purchasePrice: product.purchasePrice ?? "",
+      salePrice: safeNum(product.salePrice ?? product.price ?? 0),
+      openingStockQuantity: safeNum(product.openingStockQuantity ?? 0),
+      purchasePrice: safeNum(product.purchasePrice ?? 0),
       itemCode: product.itemCode ?? "",
+      _origPurchasePrice: safeNum(product.purchasePrice ?? 0), // remember original for delta calc
     });
   };
 
@@ -135,13 +151,31 @@ export default function Products() {
     if (Number(editData.openingStockQuantity) < 0) return toast.error("Quantity must be >= 0");
     setLoading(true);
     try {
-      const res = await api.put(`/products/${id}`, editData, { headers: { Authorization: `Bearer ${token}` } });
-      setList((prev) => prev.map((p) => (p._id === id ? res.data : p)));
+      // Build payload: only send fields that are relevant (coerce numbers)
+      const payload = {
+        name: String(editData.name || "").trim(),
+        itemCode: editData.itemCode || "",
+        salePrice: safeNum(editData.salePrice),
+        purchasePrice: safeNum(editData.purchasePrice),
+        openingStockQuantity: safeNum(editData.openingStockQuantity),
+      };
+
+      // send to server
+      const res = await api.put(`/products/${id}`, payload, { headers: { Authorization: `Bearer ${token}` } });
+
+      // ensure we store numeric fields in list
+      const updated = {
+        ...res.data,
+        salePrice: safeNum(res.data.salePrice),
+        purchasePrice: safeNum(res.data.purchasePrice),
+        openingStockQuantity: safeNum(res.data.openingStockQuantity),
+      };
+      setList((prev) => prev.map((p) => (p._id === id ? updated : p)));
       setEditingId(null);
       toast.success("Product updated");
     } catch (e) {
       console.error("saveEdit:", e);
-      toast.error("Update failed");
+      toast.error(e?.response?.data?.message ? `Update failed: ${e.response.data.message}` : "Update failed");
     } finally {
       setLoading(false);
     }
@@ -155,6 +189,7 @@ export default function Products() {
       openingStockQuantity: "",
       purchasePrice: "",
       itemCode: "",
+      _origPurchasePrice: 0,
     });
   };
 
@@ -193,7 +228,9 @@ export default function Products() {
     try {
       const fd = new FormData();
       fd.append("file", file);
-      await api.post("/products/upload", fd, { headers: { Authorization: `Bearer ${token}`, "Content-Type": "multipart/form-data" } });
+      await api.post("/products/upload", fd, {
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "multipart/form-data" },
+      });
       toast.success("Upload sent to server");
       fetchProducts();
     } catch (e) {
@@ -205,11 +242,52 @@ export default function Products() {
   };
 
   // pagination & filtering
-  const filteredList = useMemo(() => list.filter((p) => (p.name || "").toLowerCase().includes(search.toLowerCase())), [list, search]);
+  const filteredList = useMemo(
+    () => list.filter((p) => (p.name || "").toLowerCase().includes(search.toLowerCase())),
+    [list, search]
+  );
   const totalPages = Math.max(1, Math.ceil(filteredList.length / itemsPerPage));
   const paginatedList = filteredList.slice((page - 1) * itemsPerPage, page * itemsPerPage);
 
-  useEffect(() => { if (page > totalPages) setPage(totalPages); }, [totalPages]);
+  useEffect(() => {
+    if (page > totalPages) setPage(totalPages);
+  }, [totalPages]);
+
+  // Handlers for editing inputs: when purchasePrice changes we adjust salePrice by same delta
+  const handleEditChange = (field, value) => {
+    // copy existing editData
+    setEditData((prev) => {
+      const next = { ...prev };
+
+      if (field === "purchasePrice") {
+        // compute delta relative to original purchase price stored in _origPurchasePrice
+        const newPurchase = safeNum(value);
+        const origPurchase = safeNum(prev._origPurchasePrice);
+        const delta = newPurchase - origPurchase;
+
+        // adjust salePrice by delta relative to its original value:
+        // we should compute sale based on current prev.salePrice + (newPurchase - prev.purchasePrice)
+        // but prev.purchasePrice might have been changed previously in this edit session;
+        // better to compute delta relative to prev.purchasePrice rather than origPurchase so adjustments are intuitive while typing.
+        // We'll compute deltaRel = newPurchase - prev.purchasePrice and apply to prev.salePrice
+        const deltaRel = newPurchase - safeNum(prev.purchasePrice);
+
+        next.purchasePrice = newPurchase;
+        // apply deltaRel
+        next.salePrice = safeNum(prev.salePrice) + deltaRel;
+      } else if (field === "salePrice") {
+        next.salePrice = safeNum(value);
+      } else if (field === "openingStockQuantity") {
+        next.openingStockQuantity = Number.isFinite(Number(value)) ? Number(value) : 0;
+      } else if (field === "name" || field === "itemCode") {
+        next[field] = value;
+      } else {
+        next[field] = value;
+      }
+
+      return next;
+    });
+  };
 
   return (
     <Fade in timeout={400}>
@@ -220,14 +298,22 @@ export default function Products() {
             <AssessmentIcon />
           </Box>
           <Box sx={{ flex: 1 }}>
-            <Typography variant="h5" fontWeight={700}>Product Management</Typography>
-            <Typography variant="body2" color="text.secondary">Upload, manage and export your product catalog</Typography>
+            <Typography variant="h5" fontWeight={700}>
+              Product Management
+            </Typography>
+            <Typography variant="body2" color="text.secondary">
+              Upload, manage and export your product catalog
+            </Typography>
           </Box>
 
           <Card sx={{ minWidth: 220, borderRadius: 3, border: "1px solid", borderColor: "divider" }}>
             <CardContent sx={{ py: 1.5, px: 2 }}>
-              <Typography variant="subtitle2" color="text.secondary">Total Items</Typography>
-              <Typography variant="h6" fontWeight={700}>{list.length}</Typography>
+              <Typography variant="subtitle2" color="text.secondary">
+                Total Items
+              </Typography>
+              <Typography variant="h6" fontWeight={700}>
+                {totalItems}
+              </Typography>
             </CardContent>
           </Card>
         </Box>
@@ -237,13 +323,28 @@ export default function Products() {
           <Box sx={{ display: "flex", alignItems: "center", gap: 1, background: "#fff", padding: 1, borderRadius: 2, boxShadow: 1 }}>
             <UploadIcon />
             <input id="fileUpload" type="file" hidden onChange={(e) => handleUploadFile(e.target.files?.[0] ?? null)} />
-            <label htmlFor="fileUpload" style={{ cursor: "pointer", userSelect: "none" }}>{uploading ? "Uploading..." : "Choose File"}</label>
+            <label htmlFor="fileUpload" style={{ cursor: "pointer", userSelect: "none" }}>
+              {uploading ? "Uploading..." : "Choose File"}
+            </label>
           </Box>
 
-          <Button variant="outlined" onClick={() => toast.info("Download template (server-side)") } startIcon={<DownloadIcon />}>Template</Button>
-          <Button variant="contained" onClick={exportToCsv} startIcon={<DownloadIcon />}>Export</Button>
+          <Button variant="outlined" onClick={() => toast.info("Download template (server-side)") } startIcon={<DownloadIcon />}>
+            Template
+          </Button>
+          <Button variant="contained" onClick={exportToCsv} startIcon={<DownloadIcon />}>
+            Export
+          </Button>
 
-          <TextField size="small" placeholder="Search..." value={search} onChange={(e) => { setSearch(e.target.value); setPage(1); }} sx={{ width: 220 }} />
+          <TextField
+            size="small"
+            placeholder="Search..."
+            value={search}
+            onChange={(e) => {
+              setSearch(e.target.value);
+              setPage(1);
+            }}
+            sx={{ width: 220 }}
+          />
 
           <Button variant="outlined" color="error" onClick={deleteSelected} disabled={!selectedRows.length}>
             Delete Selected ({selectedRows.length})
@@ -255,7 +356,6 @@ export default function Products() {
             </Button>
           </Tooltip>
 
-          {/* + button next to toggle (non-intrusive) */}
           <Tooltip title="Add product">
             <IconButton color="primary" onClick={() => setAddDialogOpen(true)}>
               <AddIcon />
@@ -280,9 +380,7 @@ export default function Products() {
                           <TableCell padding="checkbox">
                             <Checkbox
                               checked={selectedRows.length === paginatedList.length && paginatedList.length > 0}
-                              onChange={(e) =>
-                                e.target.checked ? setSelectedRows(paginatedList.map((p) => p._id)) : setSelectedRows([])
-                              }
+                              onChange={(e) => (e.target.checked ? setSelectedRows(paginatedList.map((p) => p._id)) : setSelectedRows([]))}
                             />
                           </TableCell>
                           <TableCell>Item Code</TableCell>
@@ -310,14 +408,47 @@ export default function Products() {
 
                               {editingId === p._id ? (
                                 <>
-                                  <TableCell><TextField size="small" value={editData.itemCode} onChange={(e) => setEditData({ ...editData, itemCode: e.target.value })} /></TableCell>
-                                  <TableCell><TextField size="small" value={editData.name} onChange={(e) => setEditData({ ...editData, name: e.target.value })} /></TableCell>
-                                  <TableCell><TextField size="small" type="number" value={editData.salePrice} onChange={(e) => setEditData({ ...editData, salePrice: e.target.value })} /></TableCell>
-                                  <TableCell><TextField size="small" type="number" value={editData.purchasePrice} onChange={(e) => setEditData({ ...editData, purchasePrice: e.target.value })} /></TableCell>
-                                  <TableCell><TextField size="small" type="number" value={editData.openingStockQuantity} onChange={(e) => setEditData({ ...editData, openingStockQuantity: e.target.value })} /></TableCell>
+                                  <TableCell>
+                                    <TextField
+                                      size="small"
+                                      value={editData.itemCode}
+                                      onChange={(e) => handleEditChange("itemCode", e.target.value)}
+                                    />
+                                  </TableCell>
+                                  <TableCell>
+                                    <TextField size="small" value={editData.name} onChange={(e) => handleEditChange("name", e.target.value)} />
+                                  </TableCell>
+                                  <TableCell>
+                                    <TextField
+                                      size="small"
+                                      type="number"
+                                      value={editData.salePrice}
+                                      onChange={(e) => handleEditChange("salePrice", e.target.value)}
+                                    />
+                                  </TableCell>
+                                  <TableCell>
+                                    <TextField
+                                      size="small"
+                                      type="number"
+                                      value={editData.purchasePrice}
+                                      onChange={(e) => handleEditChange("purchasePrice", e.target.value)}
+                                    />
+                                  </TableCell>
+                                  <TableCell>
+                                    <TextField
+                                      size="small"
+                                      type="number"
+                                      value={editData.openingStockQuantity}
+                                      onChange={(e) => handleEditChange("openingStockQuantity", e.target.value)}
+                                    />
+                                  </TableCell>
                                   <TableCell align="right">
-                                    <Button size="small" variant="contained" onClick={() => saveEdit(p._id)} sx={{ mr: 1 }}>Save</Button>
-                                    <Button size="small" variant="outlined" onClick={cancelEdit}>Cancel</Button>
+                                    <Button size="small" variant="contained" onClick={() => saveEdit(p._id)} sx={{ mr: 1 }}>
+                                      Save
+                                    </Button>
+                                    <Button size="small" variant="outlined" onClick={cancelEdit}>
+                                      Cancel
+                                    </Button>
                                   </TableCell>
                                 </>
                               ) : (
@@ -328,8 +459,12 @@ export default function Products() {
                                   <TableCell>₹{safeNum(p.purchasePrice).toLocaleString()}</TableCell>
                                   <TableCell>{safeNum(p.openingStockQuantity)}</TableCell>
                                   <TableCell align="right">
-                                    <IconButton size="small" onClick={() => startEdit(p)}><EditIcon /></IconButton>
-                                    <IconButton size="small" color="error" onClick={() => deleteProduct(p._id)}><DeleteIcon /></IconButton>
+                                    <IconButton size="small" onClick={() => startEdit(p)}>
+                                      <EditIcon />
+                                    </IconButton>
+                                    <IconButton size="small" color="error" onClick={() => deleteProduct(p._id)}>
+                                      <DeleteIcon />
+                                    </IconButton>
                                   </TableCell>
                                 </>
                               )}
@@ -348,13 +483,19 @@ export default function Products() {
                             <Box sx={{ display: "flex", justifyContent: "space-between" }}>
                               <Box>
                                 <Typography variant="h6">{p.name}</Typography>
-                                <Typography variant="body2" color="text.secondary">Code: {p.itemCode}</Typography>
+                                <Typography variant="body2" color="text.secondary">
+                                  Code: {p.itemCode}
+                                </Typography>
                                 <Typography>₹{safeNum(p.salePrice ?? p.price).toLocaleString()}</Typography>
                                 <Typography>Qty: {safeNum(p.openingStockQuantity)}</Typography>
                               </Box>
                               <Box>
-                                <IconButton size="small" onClick={() => startEdit(p)}><EditIcon /></IconButton>
-                                <IconButton size="small" color="error" onClick={() => deleteProduct(p._id)}><DeleteIcon /></IconButton>
+                                <IconButton size="small" onClick={() => startEdit(p)}>
+                                  <EditIcon />
+                                </IconButton>
+                                <IconButton size="small" color="error" onClick={() => deleteProduct(p._id)}>
+                                  <DeleteIcon />
+                                </IconButton>
                               </Box>
                             </Box>
                           </CardContent>
@@ -370,10 +511,21 @@ export default function Products() {
 
         {/* Pagination */}
         <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "center", mt: 3 }}>
-          <Typography variant="body2" color="text.secondary">Page {page} of {totalPages} ({filteredList.length} items)</Typography>
+          <Typography variant="body2" color="text.secondary">
+            Page {page} of {totalPages} ({filteredList.length} items)
+          </Typography>
           <Box sx={{ display: "flex", gap: 1 }}>
-            <Button variant="outlined" size="small" onClick={() => setPage((p) => Math.max(1, p - 1))} disabled={page === 1}>Prev</Button>
-            <Button variant="outlined" size="small" onClick={() => setPage((p) => Math.min(totalPages, p + 1))} disabled={page === totalPages}>Next</Button>
+            <Button variant="outlined" size="small" onClick={() => setPage((p) => Math.max(1, p - 1))} disabled={page === 1}>
+              Prev
+            </Button>
+            <Button
+              variant="outlined"
+              size="small"
+              onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+              disabled={page === totalPages}
+            >
+              Next
+            </Button>
           </Box>
         </Box>
 
@@ -389,13 +541,20 @@ function AddProductDialog({ open, onClose, onCreated, token }) {
   const [name, setName] = useState("");
   const [itemCode, setItemCode] = useState("");
   const [price, setPrice] = useState("");
+  const [purchasePrice, setPurchasePrice] = useState("");
   const [qty, setQty] = useState("");
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState("");
 
   useEffect(() => {
     if (!open) {
-      setName(""); setItemCode(""); setPrice(""); setQty(""); setErr(""); setSaving(false);
+      setName("");
+      setItemCode("");
+      setPrice("");
+      setPurchasePrice("");
+      setQty("");
+      setErr("");
+      setSaving(false);
     }
   }, [open]);
 
@@ -403,7 +562,13 @@ function AddProductDialog({ open, onClose, onCreated, token }) {
     if (!name.trim()) return setErr("Name required");
     setSaving(true);
     try {
-      const payload = { name: name.trim(), itemCode: itemCode.trim() || undefined, salePrice: Number(price || 0), openingStockQuantity: Number(qty || 0) };
+      const payload = {
+        name: name.trim(),
+        itemCode: itemCode.trim() || undefined,
+        salePrice: Number(price || 0),
+        purchasePrice: Number(purchasePrice || 0),
+        openingStockQuantity: Number(qty || 0),
+      };
       const res = await api.post("/products", payload, { headers: { Authorization: `Bearer ${token}` } });
       toast.success("Product added");
       onCreated?.(res.data);
@@ -411,7 +576,9 @@ function AddProductDialog({ open, onClose, onCreated, token }) {
     } catch (e) {
       console.error("Add product failed:", e);
       setErr(e?.response?.data?.message || "Failed to add");
-    } finally { setSaving(false); }
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -422,15 +589,27 @@ function AddProductDialog({ open, onClose, onCreated, token }) {
           <TextField label="Product name" value={name} onChange={(e) => setName(e.target.value)} size="small" required />
           <TextField label="Item code (optional)" value={itemCode} onChange={(e) => setItemCode(e.target.value)} size="small" />
           <Box sx={{ display: "flex", gap: 1 }}>
-            <TextField label="Price" value={price} onChange={(e) => setPrice(e.target.value)} size="small" type="number" fullWidth />
-            <TextField label="Quantity" value={qty} onChange={(e) => setQty(e.target.value)} size="small" type="number" fullWidth />
+            <TextField label="Sale Price" value={price} onChange={(e) => setPrice(e.target.value)} size="small" type="number" fullWidth />
+            <TextField
+              label="Purchase Price"
+              value={purchasePrice}
+              onChange={(e) => setPurchasePrice(e.target.value)}
+              size="small"
+              type="number"
+              fullWidth
+            />
           </Box>
+          <TextField label="Quantity" value={qty} onChange={(e) => setQty(e.target.value)} size="small" type="number" />
           {err && <Typography color="error" variant="caption">{err}</Typography>}
         </Box>
       </DialogContent>
       <DialogActions>
-        <Button onClick={onClose} disabled={saving}>Cancel</Button>
-        <Button variant="contained" onClick={handleSave} disabled={saving}>{saving ? "Saving..." : "Save"}</Button>
+        <Button onClick={onClose} disabled={saving}>
+          Cancel
+        </Button>
+        <Button variant="contained" onClick={handleSave} disabled={saving}>
+          {saving ? "Saving..." : "Save"}
+        </Button>
       </DialogActions>
     </Dialog>
   );

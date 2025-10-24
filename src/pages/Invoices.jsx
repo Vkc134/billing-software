@@ -25,12 +25,99 @@ import api from "../services/api";
 
 const RECENT_COUNT = 6;
 
+/*
+  Draft manager (localStorage) - converted from your TS util to plain JS.
+  Keys:
+    - billing_drafts
+    - active_draft_id
+*/
+const STORAGE_KEY = 'billing_drafts';
+const ACTIVE_DRAFT_KEY = 'active_draft_id';
+
+const draftManager = {
+  getAllDrafts() {
+    try {
+      const stored = localStorage.getItem(STORAGE_KEY);
+      return stored ? JSON.parse(stored) : [];
+    } catch (error) {
+      console.error('Error loading drafts:', error);
+      return [];
+    }
+  },
+
+  getDraft(id) {
+    const drafts = this.getAllDrafts();
+    return drafts.find(d => d.id === id) || null;
+  },
+
+  saveDraft(draft) {
+    try {
+      const drafts = this.getAllDrafts();
+      const index = drafts.findIndex(d => d.id === draft.id);
+
+      draft.updatedAt = Date.now();
+
+      if (index >= 0) drafts[index] = draft;
+      else drafts.push(draft);
+
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(drafts));
+    } catch (error) {
+      console.error('Error saving draft:', error);
+      throw new Error('Failed to save draft');
+    }
+  },
+
+  deleteDraft(id) {
+    try {
+      const drafts = this.getAllDrafts().filter(d => d.id !== id);
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(drafts));
+      if (this.getActiveDraftId() === id) {
+        this.setActiveDraftId(null);
+      }
+    } catch (error) {
+      console.error('Error deleting draft:', error);
+      throw new Error('Failed to delete draft');
+    }
+  },
+
+  createNewDraft(name) {
+    const timestamp = Date.now();
+    const draft = {
+      id: `draft_${timestamp}_${Math.random().toString(36).substr(2, 9)}`,
+      name: name || `Draft ${new Date(timestamp).toLocaleTimeString()}`,
+      customerName: '',
+      customerPhone: '',
+      items: [],
+      billDiscount: 0,
+      txnType: 'sale',
+      createdAt: timestamp,
+      updatedAt: timestamp,
+    };
+    this.saveDraft(draft);
+    return draft;
+  },
+
+  getActiveDraftId() {
+    return localStorage.getItem(ACTIVE_DRAFT_KEY);
+  },
+
+  setActiveDraftId(id) {
+    if (id) localStorage.setItem(ACTIVE_DRAFT_KEY, id);
+    else localStorage.removeItem(ACTIVE_DRAFT_KEY);
+  },
+
+  clearAllDrafts() {
+    localStorage.removeItem(STORAGE_KEY);
+    localStorage.removeItem(ACTIVE_DRAFT_KEY);
+  }
+};
+
 export default function Invoices() {
   // --- Data stores ---
   const [products, setProducts] = useState([]);
   const [invoices, setInvoices] = useState([]);
 
-  // --- Billing draft ---
+  // --- Billing draft (single "active" draft mapped into main state) ---
   const [items, setItems] = useState([]);
   const [customerName, setCustomerName] = useState("");
   const [customerPhone, setCustomerPhone] = useState("");
@@ -38,6 +125,14 @@ export default function Invoices() {
   const [txnType, setTxnType] = useState("sale");
   const [printAfterCreate, setPrintAfterCreate] = useState(false);
   const [loading, setLoading] = useState(false);
+
+  // Drafts list + UI
+  const [drafts, setDrafts] = useState([]);
+  const [activeDraftId, setActiveDraftId] = useState(draftManager.getActiveDraftId());
+  const [draftsDialogOpen, setDraftsDialogOpen] = useState(false);
+  const [newDraftName, setNewDraftName] = useState('');
+  const [renamingDraftId, setRenamingDraftId] = useState(null);
+  const [renameValue, setRenameValue] = useState('');
 
   // --- UI & selection ---
   const [searchInvoices, setSearchInvoices] = useState("");
@@ -98,8 +193,114 @@ export default function Invoices() {
   useEffect(() => {
     mountedRef.current = true;
     loadData();
+    loadDraftsToState();
     return () => { mountedRef.current = false; };
   }, [loadData]);
+
+  // --- Draft helper functions ---
+  function loadDraftsToState() {
+    const ds = draftManager.getAllDrafts();
+    setDrafts(ds);
+    const active = draftManager.getActiveDraftId();
+    setActiveDraftId(active);
+    if (active) {
+      const d = draftManager.getDraft(active);
+      if (d) applyDraftToUI(d);
+    }
+  }
+
+  function applyDraftToUI(draft) {
+    setItems(Array.isArray(draft.items) ? draft.items : []);
+    setCustomerName(draft.customerName || "");
+    setCustomerPhone(draft.customerPhone || "");
+    setBillDiscount(Number(draft.billDiscount || 0));
+    setTxnType(draft.txnType || "sale");
+    setActiveDraftId(draft.id);
+    draftManager.setActiveDraftId(draft.id);
+  }
+
+  function createNewDraftAndActivate(name) {
+    const d = draftManager.createNewDraft(name);
+    setDrafts(prev => [d, ...prev]);
+    applyDraftToUI(d);
+    setSnack({ open: true, severity: "success", message: "New draft created" });
+  }
+
+  function saveActiveDraftToStorage() {
+    if (!activeDraftId) {
+      // create a new one if none active
+      const d = draftManager.createNewDraft();
+      setActiveDraftId(d.id);
+      draftManager.setActiveDraftId(d.id);
+      setDrafts(prev => [d, ...prev]);
+    }
+    const id = draftManager.getActiveDraftId();
+    if (!id) return;
+    const draft = {
+      id,
+      name: (draftManager.getDraft(id)?.name) || `Draft ${new Date().toLocaleTimeString()}`,
+      customerName,
+      customerPhone,
+      items,
+      billDiscount,
+      txnType,
+      createdAt: draftManager.getDraft(id)?.createdAt || Date.now(),
+      updatedAt: Date.now(),
+    };
+    draftManager.saveDraft(draft);
+    setDrafts(draftManager.getAllDrafts());
+  }
+
+  function deleteDraftById(id) {
+    if (!window.confirm('Delete this draft?')) return;
+    draftManager.deleteDraft(id);
+    setDrafts(draftManager.getAllDrafts());
+    // If deleted active, clear UI
+    if (activeDraftId === id) {
+      draftManager.setActiveDraftId(null);
+      setActiveDraftId(null);
+      setItems([]);
+      setCustomerName('');
+      setCustomerPhone('');
+      setBillDiscount(0);
+      setTxnType('sale');
+    }
+    setSnack({ open: true, severity: "success", message: "Draft deleted" });
+  }
+
+  function renameDraft(id, newName) {
+    const d = draftManager.getDraft(id);
+    if (!d) return;
+    d.name = newName || d.name;
+    d.updatedAt = Date.now();
+    draftManager.saveDraft(d);
+    setDrafts(draftManager.getAllDrafts());
+    setRenamingDraftId(null);
+    setRenameValue('');
+    setSnack({ open: true, severity: "success", message: "Draft renamed" });
+  }
+
+  function clearAllDrafts() {
+    if (!window.confirm('Remove all drafts?')) return;
+    draftManager.clearAllDrafts();
+    setDrafts([]);
+    draftManager.setActiveDraftId(null);
+    setActiveDraftId(null);
+    setSnack({ open: true, severity: "success", message: "All drafts cleared" });
+  }
+
+  // auto-save active draft when billing fields change (debounced-ish using effect)
+  useEffect(() => {
+    // Save only if there's an active draft or there is meaningful content
+    // To avoid excessive writes, we'll use a short timeout
+    const t = setTimeout(() => {
+      // If there is any content (items or customer), ensure we save/create
+      const hasContent = (items && items.length > 0) || customerName || customerPhone || billDiscount || txnType !== 'sale';
+      if (hasContent) saveActiveDraftToStorage();
+    }, 600);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [items, customerName, customerPhone, billDiscount, txnType, activeDraftId]);
 
   // --- Invoice search/filtering (for dialog counts) ---
   useEffect(() => {
@@ -125,12 +326,21 @@ export default function Invoices() {
     const base = qty * price;
     const discounted = base - (base * disc) / 100;
     const gstAmount = (discounted * gst) / 100;
-    return { discounted, gstAmount, total: discounted + gstAmount };
+    // Round values to 2 decimals to avoid floating point drift
+    const discountedR = Math.round((discounted + Number.EPSILON) * 100) / 100;
+    const gstAmountR = Math.round((gstAmount + Number.EPSILON) * 100) / 100;
+    const totalR = Math.round((discountedR + gstAmountR + Number.EPSILON) * 100) / 100;
+    return { discounted: discountedR, gstAmount: gstAmountR, total: totalR };
   };
 
   const subtotal = useMemo(() => items.reduce((s, it) => s + computeLine(it).discounted, 0), [items]);
   const gstTotal = useMemo(() => items.reduce((s, it) => s + computeLine(it).gstAmount, 0), [items]);
-  const grandTotal = useMemo(() => Math.max(subtotal + gstTotal - (subtotal * (billDiscount || 0)) / 100, 0), [subtotal, gstTotal, billDiscount]);
+  // For returns we want totals to reflect negative quantities; allow grand total to be negative
+  const grandTotal = useMemo(() => {
+    const discountAmount = (subtotal * (billDiscount || 0)) / 100;
+    const raw = subtotal + gstTotal - discountAmount;
+    return Math.round((raw + Number.EPSILON) * 100) / 100;
+  }, [subtotal, gstTotal, billDiscount]);
 
   // --- Add product to items (sale/return + stock checks) ---
   const addProductToItems = useCallback((prod) => {
@@ -141,7 +351,9 @@ export default function Invoices() {
       if (txnType === "return") {
         // return: negative qty
         if (existing) {
-          return prev.map((p) => (p.product === prod._id ? { ...p, quantity: Math.min((p.quantity || 0) - 1, -1) } : p));
+          // ensure we decrement towards more negative (e.g. -1, -2, ...)
+          const newQty = Number(existing.quantity || 0) - 1;
+          return prev.map((p) => (p.product === prod._id ? { ...p, quantity: Math.min(newQty, -1) } : p));
         }
         return [
           ...prev,
@@ -288,7 +500,6 @@ export default function Invoices() {
             addProductToItems(selectedProduct);
           }
         } else {
-          // if none selected, focus input so user can type/scan
           inputRef.current?.focus();
         }
         return;
@@ -332,10 +543,20 @@ export default function Invoices() {
       const token = localStorage.getItem("token");
       const res = await api.post("/invoices", payload, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
       const created = res.data;
+      // reset UI (but keep drafts in storage)
       setItems([]); setCustomerName(""); setCustomerPhone(""); setBillDiscount(0);
       await loadData();
       setPreviewInvoice(created); setPreviewOpen(true);
       setSnack({ open: true, severity: "success", message: "Invoice created" });
+
+      // Optional: delete active draft after creating invoice to avoid stale drafts.
+      // If you prefer to keep drafts, comment out the following block.
+      if (activeDraftId) {
+        draftManager.deleteDraft(activeDraftId);
+        draftManager.setActiveDraftId(null);
+        setActiveDraftId(null);
+        setDrafts(draftManager.getAllDrafts());
+      }
 
       if (print && created?._id) {
         try {
@@ -343,7 +564,8 @@ export default function Invoices() {
           const blob = new Blob([pdf.data], { type: "application/pdf" });
           const url = window.URL.createObjectURL(blob);
           const w = window.open(url);
-          if (w) w.onload = () => w.print();
+          if (w) w.onload = () => { try { w.print(); } finally { window.URL.revokeObjectURL(url); } };
+          if (!w) setTimeout(() => window.URL.revokeObjectURL(url), 5000);
         } catch (err) {
           console.error("print error", err);
           setSnack({ open: true, severity: "error", message: "Created but printing failed" });
@@ -355,7 +577,7 @@ export default function Invoices() {
     } finally {
       setLoading(false);
     }
-  }, [items, customerName, customerPhone, billDiscount, grandTotal, txnType, loadData]);
+  }, [items, customerName, customerPhone, billDiscount, grandTotal, txnType, loadData, activeDraftId]);
 
   const exportInvoices = useCallback(() => {
     if (!invoices?.length) { setSnack({ open: true, severity: "info", message: "No invoices to export." }); return; }
@@ -429,6 +651,15 @@ export default function Invoices() {
         await api.put(`/invoices/${currentInvoice._id}`, formData);
         setSnack({ open: true, severity: "success", message: "Invoice updated successfully" });
       } else {
+        let parsedItems = [];
+        if (formData.items) {
+          try {
+            parsedItems = JSON.parse(formData.items);
+          } catch (err) {
+            setSnack({ open: true, severity: "error", message: "Invalid JSON for items field." });
+            return;
+          }
+        }
         await api.post('/invoices', {
           invoiceNumber: formData.invoiceNumber,
           customerName: formData.customerName,
@@ -436,7 +667,7 @@ export default function Invoices() {
           totalAmount: Number(formData.amount || 0),
           status: formData.status,
           dueDate: formData.dueDate,
-          items: formData.items ? JSON.parse(formData.items) : []
+          items: parsedItems
         });
         setSnack({ open: true, severity: "success", message: "Invoice created successfully" });
       }
@@ -526,7 +757,8 @@ export default function Invoices() {
                 Billing-first layout (F1: Focus scan | F2: Add selected | F3: Remove last | Shift+F3: Clear all | Alt+B: Focus scan)
               </Typography>
             </Box>
-            {/* Add Invoice removed per your request */}
+            <Stack direction="row" spacing={1} alignItems="center">
+             </Stack>
           </Stack>
 
           <Grid container spacing={2}>
@@ -542,6 +774,8 @@ export default function Invoices() {
                           {billingFullscreen ? <FullscreenExitIcon /> : <FullscreenIcon />}
                         </IconButton>
                       </Tooltip>
+                       <Button variant="outlined" onClick={() => { setDraftsDialogOpen(true); loadDraftsToState(); }}>Drafts</Button>
+             
                       <Button startIcon={<DownloadIcon />} variant="outlined" onClick={exportInvoices}>Export</Button>
 
                       {/* Clear All button (new) */}
@@ -556,7 +790,7 @@ export default function Invoices() {
                         Clear All
                       </Button>
 
-                      <Button size="small" onClick={() => setInvoiceDialogOpen(true)}>Open Invoices</Button>
+                     <Button size="small" onClick={() => setInvoiceDialogOpen(true)}>Open Invoices</Button>
                     </Stack>
                   }
                   subheader={<Typography variant="body2" color="text.secondary">Products loaded: {Array.isArray(products) ? products.length : 0}</Typography>}
@@ -702,7 +936,23 @@ export default function Invoices() {
                               <TableCell sx={{ fontSize: '0.95rem' }}>{it.itemCode}</TableCell>
                               <TableCell sx={{ fontSize: '0.95rem' }}>{it.name}</TableCell>
                               <TableCell>
-                                <TextField size="small" type="number" value={it.quantity ?? (txnType === "return" ? -1 : 1)} onChange={(e) => setQty(it.product, e.target.value)} inputProps={{ min: txnType === "return" ? -99999 : 1, max: it.maxQty || 99999 }} sx={{ width: 90 }} />
+                                <TextField
+                                  size="small"
+                                  type="number"
+                                  value={it.quantity ?? (txnType === "return" ? -1 : 1)}
+                                  onChange={(e) => {
+                                    let val = e.target.value;
+                                    // coerce sign for return transactions
+                                    if (txnType === 'return') {
+                                      // allow user to type positive but store negative
+                                      const n = Number(val || 0);
+                                      val = n > 0 ? -Math.abs(n) : n;
+                                    }
+                                    setQty(it.product, val);
+                                  }}
+                                  inputProps={{ min: txnType === "return" ? -99999 : 1, max: it.maxQty || 99999 }}
+                                  sx={{ width: 90 }}
+                                />
                               </TableCell>
                               <TableCell sx={{ fontSize: '0.95rem' }}>₹{Number(it.price).toFixed(2)}</TableCell>
                               <TableCell>
@@ -712,7 +962,7 @@ export default function Invoices() {
                               <TableCell align="right"><Typography fontWeight={700}>{money(total)}</Typography></TableCell>
                               <TableCell align="center">
                                 <Tooltip title="Remove">
-                                  <IconButton color="error" onClick={() => removeLine(it.product)} size="small"><DeleteIcon /></IconButton>
+                                  <IconButton color="error" onClick={() => removeLine(it.product)} size="small"><DeleteIcon fontSize="small" /></IconButton>
                                 </Tooltip>
                               </TableCell>
                             </TableRow>
@@ -766,6 +1016,55 @@ export default function Invoices() {
             </Grid>
           </Grid>
         </Container>
+
+        {/* Drafts dialog */}
+        <Dialog open={draftsDialogOpen} onClose={() => setDraftsDialogOpen(false)} maxWidth="sm" fullWidth>
+          <DialogTitle>Drafts</DialogTitle>
+          <DialogContent dividers>
+            <Stack spacing={2}>
+              <Stack direction="row" spacing={1}>
+                <TextField size="small" placeholder="New draft name (optional)" value={newDraftName} onChange={(e) => setNewDraftName(e.target.value)} fullWidth onKeyDown={(e) => { if (e.key === 'Enter') { createNewDraftAndActivate(newDraftName || undefined); setNewDraftName(''); } }} />
+                <Button variant="contained" onClick={() => { createNewDraftAndActivate(newDraftName || undefined); setNewDraftName(''); }}>Create</Button>
+              </Stack>
+
+              {drafts.length === 0 ? (
+                <Typography color="text.secondary">No drafts yet — create one or start billing to auto-save.</Typography>
+              ) : (
+                drafts.map((d) => (
+                  <Paper key={d.id} variant="outlined" sx={{ p: 1 }}>
+                    <Stack direction="row" alignItems="center" justifyContent="space-between">
+                <Box sx={{ minWidth: 0 }}>
+                  <Typography noWrap>
+                    {d.name} • {d.items?.length || 0} items • updated {new Date(d.updatedAt).toLocaleString()}
+                  </Typography>
+                </Box>
+
+                      <Stack direction="row" spacing={1}>
+                        {renamingDraftId === d.id ? (
+                          <>
+                            <TextField size="small" value={renameValue} onChange={(e) => setRenameValue(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') renameDraft(d.id, renameValue); if (e.key === 'Escape') { setRenamingDraftId(null); setRenameValue(''); } }} />
+                            <Button size="small" onClick={() => renameDraft(d.id, renameValue)}>Save</Button>
+                            <Button size="small" onClick={() => { setRenamingDraftId(null); setRenameValue(''); }}>Cancel</Button>
+                          </>
+                        ) : (
+                          <>
+                            <Button size="small" onClick={() => { applyDraftToUI(d); setSnack({ open: true, severity: "success", message: "Draft loaded" }); }}>Load</Button>
+                            <Button size="small" onClick={() => { setRenamingDraftId(d.id); setRenameValue(d.name); }}>Rename</Button>
+                            <Button size="small" color="error" onClick={() => deleteDraftById(d.id)}>Delete</Button>
+                          </>
+                        )}
+                      </Stack>
+                    </Stack>
+                  </Paper>
+                ))
+              )}
+            </Stack>
+          </DialogContent>
+          <DialogActions>
+            <Button onClick={() => { setDraftsDialogOpen(false); loadDraftsToState(); }}>Close</Button>
+            <Button color="error" onClick={clearAllDrafts}>Clear All</Button>
+          </DialogActions>
+        </Dialog>
 
       {/* Full invoices dialog (opened from "Open Invoices" button) */}
 <Dialog open={invoiceDialogOpen} onClose={() => setInvoiceDialogOpen(false)} maxWidth="lg" fullWidth>
@@ -879,18 +1178,19 @@ export default function Invoices() {
           <DialogActions>
             <Button onClick={() => setPreviewOpen(false)}>Close</Button>
             <Button variant="contained" startIcon={<PrintIcon />} onClick={async () => {
-              if (!previewInvoice?._id) return window.print();
-              try {
-                const token = localStorage.getItem("token");
-                const r = await api.get(`/invoices/${previewInvoice._id}/pdf`, { headers: token ? { Authorization: `Bearer ${token}` } : {}, responseType: "blob" });
-                const blob = new Blob([r.data], { type: "application/pdf" });
-                const url = window.URL.createObjectURL(blob);
-                const w = window.open(url);
-                if (w) w.onload = () => w.print();
-              } catch (err) {
-                console.error("print preview error", err);
-                setSnack({ open: true, severity: "error", message: "Could not open print preview." });
-              }
+                  if (!previewInvoice?._id) return window.print();
+                  try {
+                    const token = localStorage.getItem("token");
+                    const r = await api.get(`/invoices/${previewInvoice._id}/pdf`, { headers: token ? { Authorization: `Bearer ${token}` } : {}, responseType: "blob" });
+                    const blob = new Blob([r.data], { type: "application/pdf" });
+                    const url = window.URL.createObjectURL(blob);
+                    const w = window.open(url);
+                    if (w) w.onload = () => { try { w.print(); } finally { window.URL.revokeObjectURL(url); } };
+                    if (!w) setTimeout(() => window.URL.revokeObjectURL(url), 5000);
+                  } catch (err) {
+                    console.error("print preview error", err);
+                    setSnack({ open: true, severity: "error", message: "Could not open print preview." });
+                  }
             }}>
               Print
             </Button>

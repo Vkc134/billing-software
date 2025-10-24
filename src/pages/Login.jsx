@@ -1,44 +1,65 @@
-import React, { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import React, { useState } from "react";
+import { useNavigate } from "react-router-dom";
 import {
-  Box, Button, TextField, Typography, Paper, Alert, InputAdornment,
-  IconButton, Fade, Grow
-} from '@mui/material';
-import Visibility from '@mui/icons-material/Visibility';
-import VisibilityOff from '@mui/icons-material/VisibilityOff';
-import EmailIcon from '@mui/icons-material/Email';
-import LockIcon from '@mui/icons-material/Lock';
-import api from '../services/api';
+  Box,
+  Button,
+  TextField,
+  Typography,
+  Paper,
+  Alert,
+  InputAdornment,
+  IconButton,
+  Fade,
+  Grow,
+} from "@mui/material";
+import Visibility from "@mui/icons-material/Visibility";
+import VisibilityOff from "@mui/icons-material/VisibilityOff";
+import EmailIcon from "@mui/icons-material/Email";
+import LockIcon from "@mui/icons-material/Lock";
+import axios from "axios";
 
 export default function Login() {
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
-  const [error, setError] = useState('');
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [error, setError] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const navigate = useNavigate();
 
   const handleLogin = async (e) => {
     e.preventDefault();
-    setError('');
+    setError("");
     try {
-      const res = await api.post('/users/login', { email, password });
-      localStorage.setItem('token', res.data.token);
-      localStorage.setItem('userName', res.data.name || email);
-      navigate('/dashboard');
+      // Use relative URL; Vite proxy will forward it to backend
+      const res = await axios.post("/api/users/login", { email, password });
+
+      console.log(res.data); // check backend response
+
+      const token = res.data.token;
+      const user = res.data.user;
+
+      localStorage.setItem("token", token);
+      localStorage.setItem("userName", user?.name || email);
+      localStorage.setItem("role", user?.role || "user");
+
+      if (user?.role === "admin") {
+        navigate("/dashboard");
+      } else {
+        navigate("/common-page");
+      }
     } catch (err) {
-      setError(err.response?.data?.message || 'Login failed');
+      setError(err.response?.data?.message || "Login failed");
     }
   };
 
   return (
     <Box
       sx={{
-        minHeight: '100vh',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        background: 'linear-gradient(135deg, #667eea 0%, #764ba2 100%)',
-        p: 2
+        minHeight: "100vh",
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "center",
+        background: "linear-gradient(135deg, #667eea 0%, #764ba2 100%)",
+        p: 2,
       }}
     >
       <Fade in timeout={600}>
@@ -47,21 +68,21 @@ export default function Login() {
           sx={{
             p: { xs: 3, sm: 5 },
             maxWidth: 440,
-            width: '100%',
+            width: "100%",
             borderRadius: 4,
-            boxShadow: '0 20px 60px rgba(0,0,0,0.3)'
+            boxShadow: "0 20px 60px rgba(0,0,0,0.3)",
           }}
         >
           <Grow in timeout={800}>
-            <Box sx={{ textAlign: 'center', mb: 4 }}>
+            <Box sx={{ textAlign: "center", mb: 4 }}>
               <Typography
                 variant="h4"
                 fontWeight={700}
                 gutterBottom
                 sx={{
-                  background: 'linear-gradient(135deg, #667eea 0%, #764ba2 100%)',
-                  WebkitBackgroundClip: 'text',
-                  WebkitTextFillColor: 'transparent'
+                  background: "linear-gradient(135deg, #667eea 0%, #764ba2 100%)",
+                  WebkitBackgroundClip: "text",
+                  WebkitTextFillColor: "transparent",
                 }}
               >
                 Welcome Back
@@ -94,18 +115,14 @@ export default function Login() {
                   <InputAdornment position="start">
                     <EmailIcon color="action" />
                   </InputAdornment>
-                )
+                ),
               }}
-              sx={{
-                '& .MuiOutlinedInput-root': {
-                  borderRadius: 2
-                }
-              }}
+              sx={{ "& .MuiOutlinedInput-root": { borderRadius: 2 } }}
             />
 
             <TextField
               label="Password"
-              type={showPassword ? 'text' : 'password'}
+              type={showPassword ? "text" : "password"}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               fullWidth
@@ -126,13 +143,9 @@ export default function Login() {
                       {showPassword ? <VisibilityOff /> : <Visibility />}
                     </IconButton>
                   </InputAdornment>
-                )
+                ),
               }}
-              sx={{
-                '& .MuiOutlinedInput-root': {
-                  borderRadius: 2
-                }
-              }}
+              sx={{ "& .MuiOutlinedInput-root": { borderRadius: 2 } }}
             />
 
             <Button
@@ -144,31 +157,27 @@ export default function Login() {
                 mt: 4,
                 py: 1.5,
                 borderRadius: 2,
-                background: 'linear-gradient(135deg, #667eea 0%, #764ba2 100%)',
-                textTransform: 'none',
-                fontSize: '1rem',
+                background: "linear-gradient(135deg, #667eea 0%, #764ba2 100%)",
+                textTransform: "none",
+                fontSize: "1rem",
                 fontWeight: 600,
-                boxShadow: '0 4px 12px rgba(102, 126, 234, 0.4)',
-                '&:hover': {
-                  background: 'linear-gradient(135deg, #5568d3 0%, #6a3f8f 100%)',
-                  boxShadow: '0 6px 16px rgba(102, 126, 234, 0.5)'
-                }
+                boxShadow: "0 4px 12px rgba(102, 126, 234, 0.4)",
+                "&:hover": {
+                  background: "linear-gradient(135deg, #5568d3 0%, #6a3f8f 100%)",
+                  boxShadow: "0 6px 16px rgba(102, 126, 234, 0.5)",
+                },
               }}
             >
               Sign In
             </Button>
           </form>
 
-          <Box sx={{ textAlign: 'center', mt: 3 }}>
+          <Box sx={{ textAlign: "center", mt: 3 }}>
             <Typography variant="body2" color="text.secondary">
-              Don't have an account?{' '}
+              Don't have an account?{" "}
               <Button
-                onClick={() => navigate('/signup')}
-                sx={{
-                  textTransform: 'none',
-                  fontWeight: 600,
-                  color: '#667eea'
-                }}
+                onClick={() => navigate("/signup")}
+                sx={{ textTransform: "none", fontWeight: 600, color: "#667eea" }}
               >
                 Sign Up
               </Button>
