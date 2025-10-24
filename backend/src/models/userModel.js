@@ -8,11 +8,12 @@ const userSchema = new mongoose.Schema(
       type: String,
       required: true,
       unique: true,
-      lowercase: true,   // normalize on save
+      lowercase: true,
       trim: true,
       index: true,
     },
     password: { type: String, required: true, minlength: 6 },
+    role: { type: String, enum: ['admin', 'user'], default: 'user' }, // <-- NEW
   },
   { timestamps: true }
 );
